@@ -4,6 +4,7 @@ Works unchanged on the Mac (PyCharm) and on Colab:
 - code location is found from this file's own position
 - large files go to Google Drive on Colab, to the project folder locally
 """
+import os
 from pathlib import Path
 
 # src/config.py -> parents[1] is the repo root, wherever the repo was cloned
@@ -12,7 +13,9 @@ CODE_ROOT = Path(__file__).resolve().parents[1]
 # True when Google Drive is mounted at Colab's path: works in notebooks AND in
 # `!python -m ...` subprocesses (which never import google.colab)
 IN_COLAB = Path("/content/drive/MyDrive").exists()
-STORAGE_ROOT = Path("/content/drive/MyDrive/cuad-audit") if IN_COLAB else CODE_ROOT
+# CUAD_STORAGE (set in the notebook's setup cell) picks the Drive folder; `!` commands inherit it
+DEFAULT_DRIVE_STORAGE = "/content/drive/MyDrive/Statistical Software/cuad-audit"
+STORAGE_ROOT = Path(os.environ.get("CUAD_STORAGE", DEFAULT_DRIVE_STORAGE)) if IN_COLAB else CODE_ROOT
 
 DATA_RAW       = STORAGE_ROOT / "data" / "raw"
 DATA_PROCESSED = STORAGE_ROOT / "data" / "processed"
