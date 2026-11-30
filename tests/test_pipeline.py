@@ -7,7 +7,8 @@ from transformers import AutoTokenizer
 
 from src import config
 from src.data import load_split, load_splits
-from src.metrics import THRESHOLDS, counts, cuad, summarize
+from src.metrics import THRESHOLDS, counts, cuad, distinct_spans, exact_and_token_f1, summarize
+from src.llm import find_quote, locate
 from src.roberta import answer_tokens, nbest, windows
 
 needs_data = pytest.mark.skipif(not (config.DATA_RAW / "CUADv1.json").exists(), reason="run python -m src.data first")
@@ -116,3 +117,34 @@ def test_roundtrip_on_real_contracts(tok):
     assert sum(counts.values()) > 20, "too few answers checked to mean anything"
     assert counts["mismatch"] == 0, mismatches[:3]
     assert counts["exact"] > 0
+
+
+def test_llm_quotes_located():
+    contract = "Section 9.\nThis Agreement shall be governed by\n  the laws of the State of New York."
+    a, b = locate("This Agreement shall be governed by the laws of the State of New York.", contract)
+    assert contract[a:b].split() == "This Agreement shall be governed by the laws of the State of New York.".split()
+    assert locate("governed by the laws of Delaware", contract) is None
+
+
+def test_llm_near_verbatim_quote():
+    clause = "The Licensee shall maintain insurance with a reputable insurer covering all products sold under this Agreement."
+    contract = "Section 1. Definitions apply.\n\n" + clause.replace("insurer covering", "insurer\n\n12\n\ncovering") + "\n\nSection 2."
+    span, how = find_quote(clause, contract)   # model dropped the page number "12" from the middle
+    assert how == "near" and contract[span[0]:span[1]].startswith("The Licensee") and contract[span[0]:span[1]].endswith("Agreement.")
+    assert find_quote("The Licensor may audit the books once per calendar year at its own cost.", contract) == (None, "none")
+
+
+def test_exact_match_and_token_f1():
+    assert exact_and_token_f1([], []) == (1.0, 1.0)                    # correctly says "no answer"
+    assert exact_and_token_f1(["a clause"], []) == (0.0, 0.0)          # answers when there is none
+    assert exact_and_token_f1(["The State of New York."], ["state of new york"]) == (1.0, 1.0)
+    em, f1 = exact_and_token_f1(["laws of New York apply"], ["governed by the laws of New York"])
+    assert em == 0.0 and f1 == pytest.approx(2 * (4 / 5) * (4 / 6) / (4 / 5 + 4 / 6))
+
+
+def test_distinct_spans_drop_overlaps():
+    nbest = [{"text": "B C", "probability": 0.3, "start": 2, "end": 5},
+             {"text": "A B C", "probability": 0.6, "start": 0, "end": 5},
+             {"text": "D", "probability": 0.1, "start": 10, "end": 11},
+             {"text": "", "probability": 0.0, "start": -1, "end": -1}]
+    assert [p["text"] for p in distinct_spans(nbest)] == ["A B C", "D"]
