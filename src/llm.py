@@ -14,6 +14,7 @@ import functools
 import json
 import re
 import time
+import warnings
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import numpy as np
@@ -216,7 +217,9 @@ def score(questions, preds, raw, n_boot=1000):
         n = len(per_contract)
         boot = prf(per_contract[rng.integers(0, n, (n_boot, n))].sum(1))
         for key, values in zip(["precision", "recall", "f1"], boot):
-            row[f"{key}_lo"], row[f"{key}_hi"] = np.nanpercentile(values, [2.5, 97.5])
+            with warnings.catch_warnings():   # all-NaN when a category has no correct answer: interval is NaN
+                warnings.simplefilter("ignore", RuntimeWarning)
+                row[f"{key}_lo"], row[f"{key}_hi"] = np.nanpercentile(values, [2.5, 97.5])
         both = (g["gold_none"] & g["pred_none"]).sum()
         quotes = g["quotes"].sum()
         row |= {"noans_precision": both / g["pred_none"].sum() if g["pred_none"].any() else np.nan,

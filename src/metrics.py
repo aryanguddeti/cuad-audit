@@ -14,6 +14,8 @@ from src import config
 from src.data import load_split
 
 THRESHOLDS = np.array(list(np.arange(0.99, 0, -0.01)) + [0.001, 0])
+# Operating points only: CUAD's grid plus finer steps near 0, where encoder probabilities sit (high to low)
+OP_THRESHOLDS = np.array(sorted(set(np.round(THRESHOLDS, 4)) | {0.005, 0.002, 0.0005, 0.0002, 0.0001}, reverse=True))
 _cuad = None
 
 
@@ -31,15 +33,16 @@ def cuad():
     return _cuad
 
 
-def counts(answers, nbest):
+def counts(answers, nbest, thresholds=THRESHOLDS):
+    """(tp, fp, fn) at each threshold: predictions with probability above it are kept (CUAD matching)."""
     ev = cuad()
     preds = {p["text"]: p["probability"] for p in nbest if p["text"]}
     probs = np.array(list(preds.values()), dtype=float)
     match = np.array([[ev.get_jaccard(a, t) >= ev.IOU_THRESH for a in answers] for t in preds],
                      dtype=bool).reshape(len(preds), len(answers))
-    kept = probs[None, :] > THRESHOLDS[:, None]
+    kept = probs[None, :] > thresholds[:, None]
     if not answers:
-        zero = np.zeros(len(THRESHOLDS), dtype=int)
+        zero = np.zeros(len(thresholds), dtype=int)
         return np.stack([zero, kept.sum(1), zero])
     tp = (kept[:, :, None] & match[None]).any(1).sum(1)
     fp = (kept & ~match.any(1)).sum(1)
@@ -146,15 +149,15 @@ def exact_and_token_f1(predicted, gold):
 
 
 def threshold_curve(questions, preds):
-    """Precision and recall of the distinct spans at every threshold in THRESHOLDS (CUAD matching)."""
-    c = np.sum([counts(a, distinct_spans(preds[i])) for i, a in zip(questions["id"], questions["answer_texts"])],
-               axis=0)
+    """Precision and recall of the distinct spans at every threshold in OP_THRESHOLDS (CUAD matching)."""
+    c = np.sum([counts(a, distinct_spans(preds[i]), OP_THRESHOLDS)
+                for i, a in zip(questions["id"], questions["answer_texts"])], axis=0)
     p, r, f = prf(c.T)
-    return pd.DataFrame({"threshold": THRESHOLDS, "precision": p, "recall": r, "f1": f})
+    return pd.DataFrame({"threshold": OP_THRESHOLDS, "precision": p, "recall": r, "f1": f})
 
 
 def choose_threshold(questions, preds, target_recall=None):
-    """Highest threshold whose recall reaches target_recall (proposal: 0.8 on validation, used by the audit);
+    """Highest threshold whose recall reaches target_recall (the audit uses 0.7 on validation; see operating_report);
     if no threshold reaches it, the one with the highest recall. With target_recall=None: the best-F1 threshold."""
     curve = threshold_curve(questions, preds)
     if target_recall is None:
@@ -166,8 +169,8 @@ def choose_threshold(questions, preds, target_recall=None):
                   "using the highest-recall threshold")
             row = curve.loc[curve["recall"].idxmax()]
         else:
-            row = reached.iloc[0]   # THRESHOLDS run from high to low, so this is the highest such threshold
-    return round(float(row["threshold"]), 3), row
+            row = reached.iloc[0]   # thresholds run from high to low, so this is the highest such threshold
+    return round(float(row["threshold"]), 4), row
 
 
 def _op_metrics(s):
@@ -209,9 +212,13 @@ def operating_point(questions, preds, threshold, n_boot=1000):
     return pd.DataFrame(table).T
 
 
-def operating_report(run, target_recall=0.8, n_boot=1000, val_split="val", test_split="test"):
-    """Choose thresholds on validation (80%-recall for the audit, best-F1 for comparison), score test at both,
-    and save results/metrics/<run>_operating_points.csv and <run>_test_at_<point>.csv."""
+def operating_report(run, target_recall=0.7, n_boot=1000, val_split="val", test_split="test"):
+    """Choose thresholds on validation (target recall for the audit, best-F1 for comparison), score test at both,
+    and save results/metrics/<run>_operating_points.csv and <run>_test_at_<point>.csv.
+
+    The proposal's target was 80% recall, but no encoder reaches it on validation (ModernBERT tops out at 73%,
+    RoBERTa at 66%), so the audit uses 70%: the highest threshold that still keeps most of ModernBERT's recall.
+    """
     load = lambda split: json.loads((config.PREDICTIONS / run / f"{split}.json").read_text())
     val_preds, test_preds = load(val_split), load(test_split)
     val_q, _ = load_split(val_split)

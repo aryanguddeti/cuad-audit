@@ -148,3 +148,16 @@ def test_distinct_spans_drop_overlaps():
              {"text": "D", "probability": 0.1, "start": 10, "end": 11},
              {"text": "", "probability": 0.0, "start": -1, "end": -1}]
     assert [p["text"] for p in distinct_spans(nbest)] == ["A B C", "D"]
+
+
+def test_audit_groups():
+    from src.audit import flagged_groups
+    gold = [(100, 200)]
+    encoder = [(150, 250, 0.9),     # overlaps the gold span: boundary disagreement, dropped
+               (300, 400, 0.4),     # overlaps the LLM span below: disputed
+               (600, 700, 0.2)]     # encoder only
+    llm = [(350, 450), (800, 900)]  # first overlaps the encoder; second is LLM only
+    groups = flagged_groups(gold, encoder, llm)
+    assert [(g["start"], g["end"], g["encoder"], g["llm"]) for g in groups] == \
+        [(300, 450, 1, 1), (600, 700, 1, 0), (800, 900, 0, 1)]
+    assert groups[0]["confidence"] == 0.4
