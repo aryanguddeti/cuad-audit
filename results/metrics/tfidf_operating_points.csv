@@ -1,0 +1,3 @@
+,threshold,val_precision,val_recall,val_f1,test_precision,test_recall,test_f1,test_exact_match,test_token_f1,test_noans_precision,test_noans_recall
+recall70,0.58,0.337,0.7008,0.4552,0.3603,0.6641,0.4671,0.4477,0.6788,0.9417,0.7766
+best_f1,0.98,0.6017,0.5425,0.5706,0.6082,0.472,0.5315,0.5727,0.7267,0.8026,0.9433

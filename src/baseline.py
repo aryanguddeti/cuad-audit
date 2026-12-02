@@ -77,6 +77,8 @@ def main():
     test_q = data["test"][0]
     preds = top_sentences(models, X["test"], test, test_q)
     (config.PREDICTIONS / "tfidf").mkdir(parents=True, exist_ok=True)
+    val_preds = top_sentences(models, X["val"], sents["val"], data["val"][0])   # for choosing an operating point
+    (config.PREDICTIONS / "tfidf" / "val.json").write_text(json.dumps(val_preds))
     (config.PREDICTIONS / "tfidf" / "test.json").write_text(json.dumps(preds))
     aupr = evaluate(test_q, preds)
     aupr.round(3).to_csv(config.METRICS / "baseline_aupr_test.csv")
